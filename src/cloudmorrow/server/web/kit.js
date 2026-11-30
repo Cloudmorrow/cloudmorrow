@@ -18,7 +18,7 @@
 
 import {
   SAVE_DELAY, api, app, back, esc, fitArea, formatDate, heading, icons, localMinute, mount, nav, occupy,
-  litDone, recordsUrl, renderRoute, replace, seconds, session, setScreenSettings, setStatus, store, tabs, toast, vacate,
+  litDone, pixelIcon, recordsUrl, renderRoute, replace, seconds, session, setScreenSettings, setStatus, store, tabs, toast, vacate,
   wireSaveKey,
   wireShell,
 } from "./core.js";
@@ -886,10 +886,20 @@ export async function renderRecordSheet(at, modelId, id, arg) {
   // Where a project's secrets are kept (a list's `vault`) is nobody's to type:
   // kit_projects.js writes it once, and a box for it would only write over that.
   const kept = onScreen && screen.kit === "list" ? screen.vault : null;
-  const fields = model.fields.filter((f) => f.name !== title && !setBy.has(f.name) && (!wanted || wanted.has(f.name)) &&
+  const own = SHEETS[screen.kit] ? SHEETS[screen.kit](at, model) : null;
+  // A sheet with settings (a project's): the fields the screen names are its
+  // page, with what the kit adds under them. The datamodel's other fields,
+  // who can see it, its history and deleting it are its settings, behind the
+  // gear, at the same address with /settings on the end.
+  const split = !!(own && own.settings && onScreen && wanted);
+  const inSettings = split && arg.endsWith("/settings");
+  const aside = (f) => split && !wanted.has(f.name);
+  const fields = model.fields.filter((f) => f.name !== title && !setBy.has(f.name) &&
+    (!wanted || split || wanted.has(f.name)) &&
     f.name !== kept && (f.kind !== "link" || !f.to || quill.models[f.to]));
-  // In the order the screen names them, when it does.
-  if (wanted) fields.sort((a, b) => screen.fields.indexOf(a.name) - screen.fields.indexOf(b.name));
+  // In the order the screen names them, when it does; a split sheet's others after, as the datamodel has them.
+  const placed = (f) => (aside(f) ? screen.fields.length : screen.fields.indexOf(f.name));
+  if (wanted) fields.sort((a, b) => placed(a) - placed(b));
   const links = await linkTitles(quill, fields.filter((f) => f.kind === "link"), record, model);
 
   // Back to where it came from: a card to its board, a board to itself.
@@ -914,17 +924,19 @@ export async function renderRecordSheet(at, modelId, id, arg) {
     parent = `${at.base}/${encodeURIComponent(record.id)}`;
     backLabel = titleOf(model, record);
   }
-  const own = SHEETS[screen.kit] ? SHEETS[screen.kit](at, model) : null;
   // Back to the day it is on, rather than to wherever the screen starts.
   if (own && own.parent && onScreen) parent = own.parent(record) || parent;
   if (own && own.backLabel) backLabel = own.backLabel;
+  // Where leaving it goes — deleted, or left as a space — whichever of its two pages that was on.
+  const left = parent;
+  if (inSettings) { parent = sheetHash(at, model.id, record.id); backLabel = titleOf(model, record, title); }
   // A space is its manager's to change; everybody in it reads the same sheet.
   // And a record of a datamodel you may only read is read: its fields said,
   // not boxes to type in, and nothing to save or delete it with. A kit may
   // have its own reason (`own.looked`): a thing on a subscribed calendar.
   const looked = !mayWrite(model) || (model.space && !record.can_manage) ||
     !!(own && own.looked && await own.looked(record));
-  const deletable = !looked && !(model.space && record.scope === "personal");
+  const deletable = !looked && !(model.space && record.scope === "personal") && (!split || inSettings);
   const people = model.space ? await spaceSection(model, record) : "";
 
   const ed = { model, id, record, title, fields, own, dirty: false, saving: false, pending: false, timer: null };
@@ -941,32 +953,41 @@ export async function renderRecordSheet(at, modelId, id, arg) {
   const enums = looked ? [] : fields.filter((f) => f.kind === "enum" && !f.stamp);
   const long = fields.filter((f) => LONG.has(f.kind) && !f.stamp);
   const short = fields.filter((f) => !enums.includes(f) && !long.includes(f));
+  const longArea = (f) => `<p class="group-label">${esc(f.label)}</p>` +
+    `<textarea class="long" data-field="${esc(f.name)}" rows="3" aria-label="${esc(f.label)}"${looked ? " readonly" : ""}>${esc(f.kind === "json" && record.fields[f.name] != null ? JSON.stringify(record.fields[f.name], null, 2) : record.fields[f.name] ?? "")}</textarea>`;
+  // The enums as segments, the short fields as rows, the long ones as boxes: of the page, or of its settings.
+  const drawn = (mine) => {
+    const some = enums.filter(mine);
+    const rows = short.filter(mine);
+    return some.map((f) => (some.length > 1 || inSettings ? `<p class="group-label">${esc(f.label)}</p>` : "") + segments(f, record.fields[f.name])).join("") +
+      (rows.length ? `<div class="group fields">${rows.map((f) =>
+        `<label class="row field kind-${esc(f.kind)}"><span class="main">${esc(f.label)}</span>${
+          looked && !f.secret ? sayWidget(f, record.fields[f.name], links[f.name]) : widget(f, record.fields[f.name], links, own)}</label>`).join("")}</div>` : "") +
+      more.filter(mine).map(longArea).join("");
+  };
   // One long text is the body, as a task's notes were: no label, the rest
   // of the page to grow into. The board's own body if it names one, else
   // the first Markdown, else the first text; any other gets a heading.
   const body = long.find((f) => onScreen && f.name === screen.body)
-    || long.find((f) => f.kind === "markdown") || long.find((f) => f.kind === "text");
+    || long.find((f) => f.kind === "markdown" && !aside(f)) || long.find((f) => f.kind === "text" && !aside(f));
   const more = long.filter((f) => f !== body);
   const hint = body && onScreen && body.name === screen.body && screen.kit === "board"
     ? ", and subtasks as “- [ ]” lines…" : "…";
-  const left = timeLeft(record.expires_at);
+  const expires = timeLeft(record.expires_at);
   mount(nav({
     back: parent, backLabel, title: titleOf(model, record, title),
     right: (looked ? "" : `<button class="done strong" hidden>Done</button>`) +
+      (split && !inSettings ? `<a class="button sheet-gear" href="${sheetHash(at, model.id, record.id)}/settings" aria-label="Settings" title="Settings">${pixelIcon("settings")}</a>` : "") +
       (deletable ? `<button class="delete" aria-label="Delete ${esc(model.label.toLowerCase())}">${icons.trash}</button>` : ""),
   }) + `
-    <main>
+    <main class="${split ? `has-settings${inSettings ? " in-settings" : ""}` : ""}">
       ${previewable(record) ? `<figure class="sheet-preview" aria-busy="true"></figure>` : ""}
       <div class="editor record${looked ? " read-only" : ""}${own && own.snug ? " snug" : ""}">
         <input class="title" data-field="${esc(title)}" placeholder="${esc(fieldOf(model, title).label)}" value="${esc(record.fields[title] ?? "")}" autocapitalize="sentences" enterkeyhint="next"${looked ? " readonly" : ""}>
         <p class="stamp"><span class="when">${esc(formatDate(seconds(record.updated_at) || Date.now() / 1000, { long: true }))}</span>${
-          left ? `<span class="expires"> · ${esc(left)}</span>` : ""}<span class="status"></span></p>
-        ${enums.map((f) => (enums.length > 1 ? `<p class="group-label">${esc(f.label)}</p>` : "") + segments(f, record.fields[f.name])).join("")}
-        ${short.length ? `<div class="group fields">${short.map((f) =>
-          `<label class="row field kind-${esc(f.kind)}"><span class="main">${esc(f.label)}</span>${
-            looked && !f.secret ? sayWidget(f, record.fields[f.name], links[f.name]) : widget(f, record.fields[f.name], links, own)}</label>`).join("")}</div>` : ""}
-        ${more.map((f) => `<p class="group-label">${esc(f.label)}</p>` +
-          `<textarea class="long" data-field="${esc(f.name)}" rows="3" aria-label="${esc(f.label)}"${looked ? " readonly" : ""}>${esc(f.kind === "json" && record.fields[f.name] != null ? JSON.stringify(record.fields[f.name], null, 2) : record.fields[f.name] ?? "")}</textarea>`).join("")}
+          expires ? `<span class="expires"> · ${esc(expires)}</span>` : ""}<span class="status"></span></p>
+        ${split ? `<div class="sheet-aside"><h1 class="sheet-settings">Settings</h1>${drawn(aside)}</div>` : ""}
+        ${drawn((f) => !aside(f))}
         ${body ? `<textarea class="body" data-field="${esc(body.name)}" aria-label="${esc(body.label)}" placeholder="${esc(looked ? "" : body.label + hint)}" rows="1"${looked ? " readonly" : ""}>${esc(
           body.kind === "json" && record.fields[body.name] != null ? JSON.stringify(record.fields[body.name], null, 2) : record.fields[body.name] ?? "")}</textarea>` : ""}
       </div>
@@ -990,7 +1011,7 @@ export async function renderRecordSheet(at, modelId, id, arg) {
   // A secret is still a password box with its eye, only not one to type in.
   if (looked) for (const el of app.querySelectorAll(".editor input")) el.readOnly = true;
   if (own && own.wire && !looked) own.wire(app.querySelector(".editor"));
-  if (model.space) wireSpace(app, model, record, { left: parent });
+  if (model.space) wireSpace(app, model, record, { left });
 
   const box = app.querySelector(".editor");
   const titleEl = app.querySelector(".editor .title");
@@ -1080,7 +1101,9 @@ export async function renderRecordSheet(at, modelId, id, arg) {
       await api("DELETE", recordsUrl(model.id, id));
       vacate(hold);
       if (editor === ed) editor = null;
-      if (onScreen) back(parent);
+      // From its settings the way back is the page of what is gone: to the list instead.
+      if (inSettings) { replace(left); renderRoute(); }
+      else if (onScreen) back(parent);
       else { replace(at.base); renderRoute(); }
     } catch (err) { toast(err.message); }
   });

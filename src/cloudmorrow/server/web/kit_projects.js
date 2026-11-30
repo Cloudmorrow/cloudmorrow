@@ -131,6 +131,9 @@ export function projectsSheet(at, model) {
   return {
     // The fields are a few lines over what the project is made of: no page of room kept for them.
     snug: true,
+    // The page is what a project is worked on with — its name, the fields the
+    // screen names, its tasks and secrets; the rest is its settings (kit.js).
+    settings: true,
     section: async (slot, record, took = () => {}) => {
       slot.innerHTML = `<div class="project-tasks"></div><div class="project-secrets"></div>`;
       fillTasks(at, model, record, slot.querySelector(".project-tasks")).catch(() => {});

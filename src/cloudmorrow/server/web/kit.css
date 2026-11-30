@@ -354,3 +354,14 @@ main.selecting .listing .check { display: inline-flex; }
 }
 .choose-bar button.danger { color: var(--bad); }
 .choose-bar button:disabled { color: var(--muted); }
+
+/* A sheet with settings (a project's): its page, and behind the gear the
+   rest — the other fields, who can see it, its history. Both are drawn; each
+   address shows its half, so what is typed on either is saved the same way. */
+main.has-settings:not(.in-settings) :is(.sheet-aside, .space-people, .history-slot) { display: none; }
+main.has-settings.in-settings :is(.editor > :not(.sheet-aside):not(.stamp), .own-slot, .act-section, .sheet-preview) { display: none; }
+main.has-settings.in-settings .editor { min-height: 0; cursor: default; }
+.sheet-settings { margin: 0 0 4px; font-family: var(--display); font-size: 28px; line-height: 1.15; }
+main.has-settings.in-settings .stamp { order: 1; }
+.sheet-aside .group-label:first-of-type { margin-top: 14px; }
+.nav a.sheet-gear .pixel-icon { width: 20px; height: 20px; }
