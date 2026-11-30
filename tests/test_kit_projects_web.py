@@ -54,7 +54,8 @@ def test_a_value_is_not_sent_until_it_is_asked_for():
 
 def test_a_new_name_goes_into_every_environment_ticked():
     assert 'form.querySelectorAll(".secret-envs input:checked")' in PROJECTS_JS
-    assert 'for (const environment of into) await api("PUT", itemUrl(vault, key), { value, environment });' in PROJECTS_JS
+    put = 'for (const environment of into) await api("PUT", itemUrl(vault, key), { value, environment });'
+    assert put in PROJECTS_JS
 
 
 def test_every_question_is_a_sheet_on_the_page():
