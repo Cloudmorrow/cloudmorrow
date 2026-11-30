@@ -62,3 +62,19 @@ def test_every_question_is_a_sheet_on_the_page():
     code = js_code(PROJECTS_JS)
     for word in ("confirm(", "prompt(", "alert("):
         assert not re.search(rf"(?<![A-Za-z.]){re.escape(word)}", code), word
+
+
+def test_a_projects_page_is_what_the_screen_names_and_the_rest_is_its_settings():
+    assert "settings: true," in PROJECTS_JS
+    # The fields the screen names are the page; the others are drawn for the settings, at /settings.
+    assert "const split = !!(own && own.settings && onScreen && wanted);" in KIT_JS
+    assert 'const inSettings = split && arg.endsWith("/settings");' in KIT_JS
+    assert "const aside = (f) => split && !wanted.has(f.name);" in KIT_JS
+    # Deleting it is a setting too, and from there the way out is the list, not the page of what is gone.
+    assert "(!split || inSettings);" in KIT_JS
+    assert "if (inSettings) { replace(left); renderRoute(); }" in KIT_JS
+    kit_css = (WEB / "kit.css").read_text(encoding="utf-8")
+    assert (
+        "main.has-settings:not(.in-settings) :is(.sheet-aside, .space-people, .history-slot) { display: none; }"
+        in kit_css
+    )
