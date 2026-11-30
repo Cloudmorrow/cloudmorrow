@@ -217,6 +217,10 @@ class EnvironmentOut(BaseModel):
     updated_at: str = ""
 
 
+class EnvironmentRename(BaseModel):
+    to: str
+
+
 class VaultOut(BaseModel):
     vault: str
     secrets: int = 0

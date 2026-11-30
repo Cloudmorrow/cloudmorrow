@@ -473,6 +473,11 @@ class CloudmorrowClient:
     async def delete_environment(self, environment: str, *, vault: str | None = None) -> dict:
         return (await self._request("DELETE", f"/api/secrets/environment/{environment}", vault=vault)).json()
 
+    async def rename_environment(self, environment: str, to: str, *, vault: str | None = None) -> dict:
+        return (
+            await self._request("POST", f"/api/secrets/environment/{environment}/rename", json={"to": to}, vault=vault)
+        ).json()
+
     async def delete_vault(self, vault: str) -> dict:
         return (await self._request("DELETE", f"/api/secrets/vault/{vault}")).json()
 

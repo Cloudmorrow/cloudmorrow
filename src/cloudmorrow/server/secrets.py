@@ -37,6 +37,7 @@ __all__ = [
     "DEFAULT_ENVIRONMENT",
     "DEFAULT_VAULT",
     "Environment",
+    "EnvironmentTakenError",
     "ImportResult",
     "InvalidEnvironmentError",
     "InvalidSecretNameError",
@@ -57,6 +58,10 @@ class InvalidEnvironmentError(ValueError):
 
 class InvalidVaultError(ValueError):
     pass
+
+
+class EnvironmentTakenError(ValueError):
+    """An environment cannot take the name of one that holds something."""
 
 
 class InvalidSecretNameError(ValueError):
@@ -410,6 +415,47 @@ class SecretStore:
                 (owner, validate_vault(vault), environment),
             )
         return cursor.rowcount
+
+    def rename_environment(self, owner: str, vault: str, environment: str, to: str) -> int:
+        """Call an environment something else: every secret of it, sealed again under the new name.
+
+        Refused when the new name holds something already: two environments
+        are never poured into one. How many secrets moved.
+        """
+        vault = validate_vault(vault)
+        environment = validate_environment(environment)
+        to = validate_environment(to)
+        if to == environment:
+            return 0
+        now = _now()
+        with self.db.connect() as conn:
+            taken = conn.execute(
+                "SELECT 1 FROM secrets WHERE owner = ? AND vault = ? AND environment = ? LIMIT 1",
+                (owner, vault, to),
+            ).fetchone()
+            if taken is not None:
+                raise EnvironmentTakenError(f"{to} has secrets already")
+            rows = conn.execute(
+                "SELECT * FROM secrets WHERE owner = ? AND vault = ? AND environment = ?",
+                (owner, vault, environment),
+            ).fetchall()
+            for row in rows:
+                # The name is part of what a value is sealed under, so each is opened and sealed again.
+                value = unseal(self._key, row["sealed"], associated_data(owner, vault, environment, row["name"]))
+                conn.execute(
+                    "UPDATE secrets SET environment = ?, sealed = ?, updated_at = ?"
+                    " WHERE owner = ? AND vault = ? AND environment = ? AND name = ?",
+                    (
+                        to,
+                        seal(self._key, value, associated_data(owner, vault, to, row["name"])),
+                        now,
+                        owner,
+                        vault,
+                        environment,
+                        row["name"],
+                    ),
+                )
+        return len(rows)
 
     def delete_vault(self, owner: str, vault: str) -> int:
         """Drop everything a vault held, every environment of it."""

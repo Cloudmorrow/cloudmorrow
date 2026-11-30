@@ -116,14 +116,16 @@ id, an opponent by their username or a computer's name:
     cm chess resign 8f2c
 
 A `list` that binds `vault` is projects: folders on your machines, each
-with a git repository and .env files kept in its vault (checkout.py):
+with a git repository and secrets of its own, laid out by environment and
+written as .env files (checkout.py):
 
-    cm devproject init [name] [--path DIR]     # here: a project, and every .env* into its vault
-    cm devproject update [project]             # git pull, then the .env files from the vault
+    cm devproject init [name] [--path DIR]     # here: a project, and every .env* read in
+    cm devproject update [project]             # git pull, then its .env files written
     cm devproject clone myapp [DIR]            # another machine: the repository, then its .env files
-    cm devproject secrets [project]            # its environments, and the file each is
-    cm devproject secrets import [project] [-e local] [-f .env]
-    cm devproject secrets export [project] [-e prod] [-f .env.prod] [--force]
+    cm devproject secrets [project]            # its secrets: names down, environments across
+    cm devproject secrets import [project] [-e development] [-f .env]
+    cm devproject secrets export [project] [-e production] [-f .env.production] [--force]
+    cm devproject secrets set KEY VALUE [project] [-e development,production]
 
 A Quill with code has actions of its own, each a command, and views, which
 print as text:

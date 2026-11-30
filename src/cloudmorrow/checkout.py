@@ -1,27 +1,31 @@
 """A project on this machine: its folder, its git repository and its .env files.
 
 A `list` screen that binds `vault` (docs/QUILLS.md) is a list of projects:
-each record names the vault its secrets are kept in, and perhaps its git
-repository (`repo`) and which file each environment was read from
-(`env_files`). The command line (`cm <quill> init`, `update`, `clone`,
-`secrets`) and the terminal app both do the work here, so the two can never
-disagree about which file is which environment.
+each record has secrets of its own, and perhaps a git repository (`repo`).
+The bound field holds where those secrets are kept, which nobody is asked
+about: a project is its own place for them. The command line (`cm <quill>
+init`, `update`, `clone`, `secrets`) and the terminal app both do the work
+here, so the two can never disagree about which file is which environment.
 
 The files and the environments:
 
-- `.env.<name>` is the environment `<name>`: `.env.prod` is `prod`.
-- `.env` is `local`, unless there is a `.env.local` beside it; then it is
-  `default`.
+- `.env` is `development`.
+- `.env.<name>` is the environment `<name>`: `.env.production` is
+  `production`, `.env.test` is `test`. Those three are the ones every
+  project is offered (ENVIRONMENTS); any other name is one more.
 - `.env.example`, `.sample`, `.template`, `.dist` and `.defaults` are left
   alone: they are meant to be committed. So is any file git tracks.
 
-Writing them back, the vault is what is true, but a file is never made to
-forget a key it has and the vault does not: that file is left as it is and
+A plain list of secrets (the Secrets Quill's) calls a bare `.env` `local`
+instead; that is the `plain` both functions take.
+
+Writing them back, the server is what is true, but a file is never made to
+forget a key it has and the server does not: that file is left as it is and
 said, until it is imported or the write is forced. Each is written private
 (mode 600).
 
 Where each project is on this machine is remembered in the client's config
-directory (checkouts.json), by server and vault, so `update` finds it from
+directory (checkouts.json), by server and project, so `update` finds it from
 anywhere.
 """
 
@@ -51,10 +55,17 @@ class CheckoutError(RuntimeError):
 # -- the files ---------------------------------------------------------------------
 
 
-def environment_of(name: str, beside: set[str] | frozenset[str] = frozenset()) -> str | None:
+# What a project's bare `.env` is, and the environments every project is offered.
+PLAIN = "development"
+ENVIRONMENTS = ("development", "production", "test")
+# What a bare `.env` was called before it was `development`.
+WAS_PLAIN = "local"
+
+
+def environment_of(name: str, plain: str = PLAIN) -> str | None:
     """Which environment a file of this name is, or None when it is not one of ours."""
     if name == ".env":
-        return "default" if ".env.local" in beside else dotenv.DEFAULT_ENVIRONMENT
+        return plain
     if not name.startswith(".env."):
         return None
     rest = name[len(".env.") :].lower()
@@ -63,22 +74,25 @@ def environment_of(name: str, beside: set[str] | frozenset[str] = frozenset()) -
     return rest
 
 
-def file_for(environment: str, remembered: dict[str, str]) -> str:
-    """The file an environment is written to: the one it was read from, else `.env` or `.env.<it>`."""
-    if remembered.get(environment):
-        return remembered[environment]
-    return ".env" if environment == dotenv.DEFAULT_ENVIRONMENT else f".env.{environment}"
+def file_for(environment: str, plain: str = PLAIN) -> str:
+    """The file an environment is written to: `.env` for the plain one, else `.env.<it>`."""
+    return ".env" if environment == plain else f".env.{environment}"
+
+
+def columns(found: list[str] | set[str]) -> list[str]:
+    """The environments a project's secrets are laid out in: the three offered, then any other it has."""
+    return [*ENVIRONMENTS, *sorted(set(found) - set(ENVIRONMENTS))]
 
 
 def env_files(folder: Path) -> dict[str, str]:
-    """The .env files in *folder* that are secrets, by environment: {"prod": ".env.prod"}."""
+    """The .env files in *folder* that are secrets, by environment: {"production": ".env.production"}."""
     names = {p.name for p in folder.iterdir() if p.is_file() and (p.name == ".env" or p.name.startswith(".env."))}
     tracked = _tracked(folder, names)
     found: dict[str, str] = {}
     for name in sorted(names - tracked):
-        environment = environment_of(name, names)
+        environment = environment_of(name)
         if environment:
-            found[environment] = name
+            found.setdefault(environment, name)
     return found
 
 
@@ -215,13 +229,12 @@ def remember(server: str, vault: str, folder: Path) -> None:
 
 @dataclass
 class Projects:
-    """A screen of projects: which fields are the vault, the repository and the files."""
+    """A screen of projects: which fields are where its secrets are kept and the repository."""
 
     model: str
     title: str
     vault: str
     repo: str = ""
-    files: str = ""
 
     @classmethod
     def of(cls, screen: dict, models: dict) -> Projects | None:
@@ -234,7 +247,6 @@ class Projects:
             title=screen.get("title") or model.get("title") or "name",
             vault=screen["vault"],
             repo=screen.get("repo") or "",
-            files=screen.get("env_files") or "",
         )
 
     def name(self, record: dict) -> str:
@@ -245,10 +257,6 @@ class Projects:
 
     def repo_of(self, record: dict) -> str:
         return str(record["fields"].get(self.repo) or "") if self.repo else ""
-
-    def files_of(self, record: dict) -> dict[str, str]:
-        value = record["fields"].get(self.files) if self.files else None
-        return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
 
     def here(self, records: list[dict], folder: Path, server: str) -> dict | None:
         """The project *folder* is a checkout of: by its origin, where it was put, or its name."""
@@ -274,21 +282,48 @@ class Imported:
 
 
 async def import_file(api, vault: str, environment: str, path: Path, *, prune: bool = False) -> Imported:
-    """One .env file into one environment of a vault."""
+    """One .env file into one environment."""
     entries = read_file(path)
     result = await api.import_secrets(entries, environment, prune=prune, filename=path.name, vault=vault)
     return Imported(environment, path.name, result)
 
 
 async def export_file(api, vault: str, environment: str, path: Path, *, force: bool = False) -> Written:
-    """One environment of a vault into one .env file."""
+    """One environment into one .env file."""
     entries = await api.export_secrets(environment, vault=vault)
     header = f"{vault} · {environment}\nWritten by cloudmorrow. Keep it out of version control."
     return write_file(path, environment, entries, header=header, force=force)
 
 
+async def settle(api, vault: str, folder: Path) -> bool:
+    """A project from before `.env` was `development`: its `local` becomes `development`.
+
+    Only where the folder shows that is what `local` was: it has a `.env`
+    and no `.env.local`, and nothing is in `development` yet. Whether it moved.
+    """
+    if not (folder / ".env").is_file() or (folder / ".env.local").exists():
+        return False
+    found = {e["environment"] for e in await api.secret_environments(vault=vault)}
+    if WAS_PLAIN not in found or PLAIN in found:
+        return False
+    await api.rename_environment(WAS_PLAIN, PLAIN, vault=vault)
+    return True
+
+
+async def table(api, vault: str, *, reveal: bool = False) -> tuple[list[str], dict[str, dict[str, dict]]]:
+    """A project's secrets as they are laid out: the environments across, and each name's secret in each.
+
+    ({"development", …}, {"DB_URL": {"development": {…}, "production": {…}}}), names in order.
+    """
+    rows: dict[str, dict[str, dict]] = {}
+    for secret in await api.secrets(reveal=reveal, vault=vault):
+        rows.setdefault(secret["key"], {})[secret["environment"]] = secret
+    found = {environment for cells in rows.values() for environment in cells}
+    return columns(found), dict(sorted(rows.items()))
+
+
 async def init(api, projects: Projects, folder: Path, *, name: str = "") -> tuple[dict, bool, list[Imported]]:
-    """Make *folder* a project (or find the one it is) and read its .env files into the vault.
+    """Make *folder* a project (or find the one it is) and read its .env files in.
 
     The project, whether it was made just now, and what each file did.
     """
@@ -305,27 +340,20 @@ async def init(api, projects: Projects, folder: Path, *, name: str = "") -> tupl
         origin = remote(folder)
         if projects.repo and origin:
             fields[projects.repo] = origin
-        if projects.files:
-            fields[projects.files] = found
         record = await api.create_record(projects.model, fields)
-    elif projects.files and found:
-        # Remembered as it is here now, beside what other machines read.
-        files = {**projects.files_of(record), **found}
-        if files != projects.files_of(record):
-            record = await api.update_record(projects.model, record["id"], {projects.files: files}, rev=record["rev"])
     vault = projects.vault_of(record)
+    await settle(api, vault, folder)
     done = [await import_file(api, vault, environment, folder / file) for environment, file in found.items()]
     remember(server, vault, folder)
     return record, made, done
 
 
 async def write_all(api, projects: Projects, record: dict, folder: Path, *, force: bool = False) -> list[Written]:
-    """Every environment of the project's vault, into its file in *folder*."""
+    """Every environment of the project, into its file in *folder*."""
     vault = projects.vault_of(record)
-    files = projects.files_of(record)
     environments = [e["environment"] for e in await api.secret_environments(vault=vault)]
     written = [
-        await export_file(api, vault, environment, folder / file_for(environment, files), force=force)
+        await export_file(api, vault, environment, folder / file_for(environment), force=force)
         for environment in environments
     ]
     remember(api.config.api_url, vault, folder)

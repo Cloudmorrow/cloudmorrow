@@ -265,12 +265,14 @@ def _check_list_groups(where: str, thing: str, model: Datamodel, screen: dict, n
 
 
 def _check_projects(where: str, thing: str, model: Datamodel, screen: dict, need) -> None:
-    """A list of projects: `vault` names each one's secrets, `repo` and `env_files` its checkout.
+    """A list of projects: `vault` is where each one's secrets are kept, `repo` its checkout.
 
-    `vault` is a string field holding the vault its secrets are kept in;
-    `repo` a url (or string) field, the git repository; `env_files` a json
-    field, which file each environment was read from. The last two need the
-    first: without a vault there is nothing to write into the files.
+    `vault` is a string field, written once from the project's name and
+    never asked about; `repo` a url (or string) field, the git repository.
+    `env_files` was a json field saying which file each environment was read
+    from: a file's name says that now, and the binding is checked but not read.
+    Either of the two needs the first: without its secrets there is nothing
+    to write into the files.
     """
     if screen.get("vault"):
         need(model, thing + " vault", screen["vault"], ("string",))

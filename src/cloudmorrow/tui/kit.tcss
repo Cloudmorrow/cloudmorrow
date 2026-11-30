@@ -228,3 +228,14 @@
     margin: 1 1 0 1;
     color: $text-muted;
 }
+
+/* A project's secrets (kit_projects.py): the names down, the environments across. */
+#secrets-modal {
+    width: 90%;
+    max-width: 120;
+}
+
+#secrets-table {
+    height: auto;
+    max-height: 20;
+}

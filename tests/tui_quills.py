@@ -674,6 +674,44 @@ class FakeQuills:
                 result["unchanged"].append(key)
         return result
 
+    async def secrets(self, environment: str | None = None, *, reveal: bool = False, vault: str | None = None):
+        return [
+            {
+                "key": row["fields"]["key"],
+                "environment": row["fields"]["environment"],
+                "vault": row["fields"]["vault"],
+                "length": len(row["fields"]["value"] or ""),
+                "value": row["fields"]["value"] if reveal else None,
+            }
+            for row in self._rows("secret")
+            if row["fields"]["vault"] == (vault or "default") and environment in (None, row["fields"]["environment"])
+        ]
+
+    async def secret_environments(self, *, vault: str | None = None) -> list[dict]:
+        found = [s["environment"] for s in await self.secrets(vault=vault)]
+        return [{"environment": e, "secrets": found.count(e)} for e in sorted(set(found))]
+
+    async def read_secret(self, key: str, environment: str, *, vault: str | None = None) -> dict:
+        (row,) = [r for r in self._secrets_in(vault, environment) if r["fields"]["key"] == key]
+        return {"key": key, "environment": environment, "value": row["fields"]["value"]}
+
+    async def write_secret(self, key: str, value: str, environment: str, *, vault: str | None = None) -> dict:
+        await self.import_secrets({key: value}, environment, vault=vault)
+        self.secret_imports.pop()
+        return {"key": key, "environment": environment}
+
+    async def delete_secret(self, key: str, environment: str, *, vault: str | None = None) -> None:
+        rows = self._rows("secret")
+        rows[:] = [
+            r for r in rows if r not in [x for x in self._secrets_in(vault, environment) if x["fields"]["key"] == key]
+        ]
+
+    async def rename_environment(self, environment: str, to: str, *, vault: str | None = None) -> dict:
+        moved = self._secrets_in(vault, environment)
+        for row in moved:
+            row["fields"]["environment"] = to
+        return {"environment": to, "was": environment, "moved": len(moved)}
+
     async def export_secrets(self, environment: str, *, vault: str | None = None) -> dict[str, str]:
         return {row["fields"]["key"]: row["fields"]["value"] or "" for row in self._secrets_in(vault, environment)}
 

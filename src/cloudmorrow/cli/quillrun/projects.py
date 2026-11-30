@@ -1,17 +1,21 @@
 """The words of a list of projects: a `list` screen that binds `vault`.
 
-    cm devproject init [name] [--path DIR]     # this folder: a project, its .env files into its vault
-    cm devproject update [project] [--path DIR] [--force]   # git pull, then the .env files from the vault
+    cm devproject init [name] [--path DIR]     # this folder: a project, its .env files read in
+    cm devproject update [project] [--path DIR] [--force]   # git pull, then its .env files written
     cm devproject clone <project> [DIR]        # on another machine: the repository, then its .env files
-    cm devproject secrets [project]            # its environments, and how many keys each
-    cm devproject secrets import [project] [-e local] [-f .env]
-    cm devproject secrets export [project] [-e local] [-f .env] [--force]
+    cm devproject secrets [project]            # its secrets: the names down, the environments across
+    cm devproject secrets import [project] [-e development] [-f .env]
+    cm devproject secrets export [project] [-e development] [-f .env] [--force]
+    cm devproject secrets set KEY VALUE [project] [-e development,production]
+    cm devproject secrets rename OLD NEW [project]         # an environment, called something else
 
-A project is named by its name, its vault or the start of its id; named
-nowhere, it is the one the folder (`--path`, else here) is a checkout of.
-Without `-e` and `-f`, `secrets import` and `export` do every file and every
-environment; with only `-f`, the file says which environment it is. The
-folder and the files are cloudmorrow/checkout.py's.
+A project is named by its name or the start of its id; named nowhere, it is
+the one the folder (`--path`, else here) is a checkout of. `.env` is
+`development`, `.env.production` is `production`, `.env.test` is `test`, and
+any other `.env.<name>` is `<name>`. Without `-e` and `-f`, `secrets import`
+and `export` do every file and every environment; with only `-f`, the file
+says which environment it is. The folder and the files are
+cloudmorrow/checkout.py's.
 """
 
 from __future__ import annotations
@@ -22,6 +26,8 @@ from pathlib import Path
 from rich.markup import escape
 
 from cloudmorrow.checkout import (
+    PLAIN,
+    WAS_PLAIN,
     CheckoutError,
     Imported,
     Projects,
@@ -36,6 +42,8 @@ from cloudmorrow.checkout import (
     pull,
     remembered,
     remote,
+    settle,
+    table,
     write_all,
 )
 
@@ -71,7 +79,7 @@ async def _project(api: CloudmorrowClient, projects: Projects, key: str, path: s
 
 def _said_written(written: list[Written], folder: Path) -> None:
     if not written:
-        quillrun.console.print("    [dim]no secrets in its vault yet[/]")
+        quillrun.console.print("    [dim]it has no secrets yet[/]")
     for one in written:
         if one.state == "written":
             changed = f"  [dim]{', '.join(one.changed)}[/]" if one.changed else ""
@@ -86,8 +94,14 @@ def _said_written(written: list[Written], folder: Path) -> None:
             )
     if any(one.state == "kept" for one in written):
         quillrun.console.print(
-            "[dim]A kept file has keys the vault does not: `secrets import` them, or --force to write it anyway.[/]"
+            "[dim]A kept file has keys the project does not: `secrets import` them, or --force to write it anyway.[/]"
         )
+
+
+async def _settled(api: CloudmorrowClient, vault: str, folder: Path) -> None:
+    """A project from before `.env` was `development`: moved once, and said."""
+    if await settle(api, vault, folder):
+        quillrun.console.print(f"[dim]{WAS_PLAIN} is {PLAIN} now: that is what .env is[/]")
 
 
 def _said_imported(done: list[Imported]) -> None:
@@ -107,7 +121,7 @@ async def _act_projects(
 ) -> None:
     projects = Projects.of(screen.spec, screen.models)
     if projects is None:
-        fail(f"{action} is for a list of projects; {screen.quill['id']} binds no vault")
+        fail(f"{action} is for a list of projects; {screen.quill['id']} has none")
     word = f"cm {screen.quill['id']}"
     path, environment, file = local.get("path", ""), local.get("env", ""), local.get("file", "")
     force = bool(local.get("force"))
@@ -117,10 +131,9 @@ async def _act_projects(
                 fail(f"{word} init [name] [--path DIR]")
             folder = _folder(path)
             record, made, done = await init(api, projects, folder, name=args[0] if args else "")
-            vault = projects.vault_of(record)
             said = "Made" if made else "Found"
             quillrun.console.print(
-                f"[green]{said}[/] [b]{escape(projects.name(record))}[/] [dim]in {folder}, vault {vault}"
+                f"[green]{said}[/] [b]{escape(projects.name(record))}[/] [dim]in {folder}"
                 f"{', ' + escape(projects.repo_of(record)) if projects.repo_of(record) else ''}[/]"
             )
             _said_imported(done)
@@ -139,6 +152,7 @@ async def _act_projects(
                 quillrun.console.print(
                     f"[b]{escape(projects.name(record))}[/] [dim]{folder} is no git checkout: only the .env files[/]"
                 )
+            await _settled(api, projects.vault_of(record), folder)
             _said_written(await write_all(api, projects, record, folder, force=force), folder)
             return
 
@@ -157,57 +171,78 @@ async def _act_projects(
             _said_written(await write_all(api, projects, record, folder, force=force), folder)
             return
 
-        # secrets [import|export] [project]
-        verb = args[0] if args and args[0] in ("import", "export", "list") else "list"
-        rest = args[1:] if args and args[0] in ("import", "export", "list") else args
-        if len(rest) > 1:
-            fail(f"{word} secrets [import|export] [project] [-e ENV] [-f FILE]")
-        record, folder = await _project(api, projects, rest[0] if rest else "", path)
+        # secrets [import|export|set|rename] … [project]
+        verbs = ("import", "export", "list", "set", "rename")
+        verb = args[0] if args and args[0] in verbs else "list"
+        rest = args[1:] if args and args[0] in verbs else args
+        taken = 2 if verb in ("set", "rename") else 0
+        usage = {
+            "set": f"{word} secrets set KEY VALUE [project] [-e development,production]",
+            "rename": f"{word} secrets rename OLD NEW [project]",
+        }.get(verb, f"{word} secrets [import|export] [project] [-e ENV] [-f FILE]")
+        if len(rest) < taken or len(rest) > taken + 1:
+            fail(usage)
+        record, folder = await _project(api, projects, rest[taken] if len(rest) > taken else "", path)
         vault = projects.vault_of(record)
-        files = projects.files_of(record)
+        name = escape(projects.name(record))
+        if verb == "rename":
+            moved = await api.rename_environment(rest[0], rest[1], vault=vault)
+            quillrun.console.print(
+                f"[green]Renamed[/] [b]{name}[/] [dim]{moved['was']} is {moved['environment']} now, "
+                f"{plural(moved['moved'], 'secret')}[/]"
+            )
+            return
+        if verb == "set":
+            into = [e.strip().lower() for e in (environment or PLAIN).split(",") if e.strip()]
+            for one in into:
+                await api.write_secret(rest[0], rest[1], one, vault=vault)
+            quillrun.console.print(f"[green]Set[/] [b]{escape(rest[0])}[/] [dim]in {name}: {', '.join(into)}[/]")
+            return
+        if folder.is_dir():
+            await _settled(api, vault, folder)
         if verb == "list":
-            found = await api.secret_environments(vault=vault)
+            environments, rows = await table(api, vault)
             if local.get("plain"):
-                quillrun.emit(json.dumps({"vault": vault, "environments": found, "files": files}, indent=2) + "\n")
+                said = {"environments": environments, "secrets": {key: sorted(cells) for key, cells in rows.items()}}
+                quillrun.emit(json.dumps(said, indent=2) + "\n")
                 return
-            quillrun.console.print(f"[b]{escape(projects.name(record))}[/] [dim]vault {vault}[/]")
-            if not found:
+            quillrun.console.print(f"[b]{name}[/]")
+            if not rows:
                 quillrun.console.print(f"    [dim]nothing yet: `{word} secrets import` reads the .env files here[/]")
-            for one in found:
-                name = one["environment"]
-                quillrun.console.print(
-                    f"    {name:<14} {plural(one['secrets'], 'key'):>8}  [dim]{file_for(name, files)}[/]"
-                )
+                return
+            wide = max(len(key) for key in rows)
+            quillrun.console.print(f"    {'':<{wide}}  " + "  ".join(f"[dim]{e}[/]" for e in environments))
+            for key, cells in rows.items():
+                marks = "  ".join(f"{'•' if e in cells else '[dim]–[/]':<{len(e)}}" for e in environments)
+                quillrun.console.print(f"    {key:<{wide}}  {marks}")
+            files = "  ".join(f"{e} is {file_for(e)}" for e in environments)
+            quillrun.console.print(f"    [dim]{files}[/]")
             return
         if verb == "import":
             if file:
                 target = folder / file if not Path(file).is_absolute() else Path(file)
-                chosen = environment or environment_of(target.name, {p.name for p in target.parent.iterdir()})
+                chosen = environment or environment_of(target.name)
                 if not chosen:
                     fail(f"which environment is {target.name}? say it with -e")
                 pairs = {chosen: target}
             elif environment:
-                pairs = {environment: folder / file_for(environment, files)}
+                pairs = {environment: folder / file_for(environment)}
             else:
-                pairs = {env: folder / name for env, name in env_files(folder).items()}
+                pairs = {env: folder / found for env, found in env_files(folder).items()}
             missing = [str(p) for p in pairs.values() if not p.is_file()]
             if missing:
                 fail(f"no such file: {', '.join(missing)}")
             done = [await import_file(api, vault, env, p) for env, p in pairs.items()]
-            # Which file each environment came from, for writing it back.
-            if projects.files and done:
-                remembered_files = {**files, **{one.environment: one.file for one in done if "/" not in one.file}}
-                if remembered_files != files:
-                    await api.update_record(projects.model, record["id"], {projects.files: remembered_files})
-            quillrun.console.print(f"[dim]into vault[/] [b]{vault}[/]")
+            quillrun.console.print(f"[dim]into[/] [b]{name}[/] [dim]from {folder}[/]")
             _said_imported(done)
             return
         # export
+        quillrun.console.print(f"[b]{name}[/] [dim]into {folder}[/]")
         if environment or file:
             chosen = environment or environment_of(Path(file).name)
             if not chosen:
                 fail(f"which environment goes into {file}? say it with -e")
-            target = Path(file) if file and Path(file).is_absolute() else folder / (file or file_for(chosen, files))
+            target = Path(file) if file and Path(file).is_absolute() else folder / (file or file_for(chosen))
             _said_written([await export_file(api, vault, chosen, target, force=force)], target.parent)
             return
         _said_written(await write_all(api, projects, record, folder, force=force), folder)

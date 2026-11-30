@@ -23,6 +23,7 @@ from cloudmorrow.server.deps import (
 )
 from cloudmorrow.server.schemas import (
     EnvironmentOut,
+    EnvironmentRename,
     SecretImport,
     SecretImportOut,
     SecretOut,
@@ -30,6 +31,7 @@ from cloudmorrow.server.schemas import (
     VaultOut,
 )
 from cloudmorrow.server.secrets import (
+    EnvironmentTakenError,
     InvalidEnvironmentError,
     InvalidSecretNameError,
     InvalidVaultError,
@@ -175,6 +177,23 @@ def delete_environment(
     except InvalidEnvironmentError as exc:
         raise _bad_request(exc) from exc
     return {"environment": environment, "removed": removed}
+
+
+@router.post("/environment/{environment}/rename")
+def rename_environment(
+    environment: str,
+    payload: EnvironmentRename,
+    state: AppState = Depends(get_state),
+    scope: Scope = Depends(get_scope),
+) -> dict:
+    """Call an environment something else. Returns how many secrets moved with it."""
+    try:
+        moved = state.secrets.rename_environment(scope.owner, scope.vault, environment, payload.to)
+    except EnvironmentTakenError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except InvalidEnvironmentError as exc:
+        raise _bad_request(exc) from exc
+    return {"environment": payload.to, "was": environment, "moved": moved}
 
 
 @router.delete("/vault/{vault}")

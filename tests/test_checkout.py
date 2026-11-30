@@ -17,28 +17,36 @@ def git(folder, *args):
 
 
 def test_a_file_name_says_its_environment():
-    assert environment_of(".env.prod") == "prod"
-    assert environment_of(".env.Production") == "production"
-    assert environment_of(".env") == "local"
-    # Beside a .env.local, a bare .env is the one under it.
-    assert environment_of(".env", {".env", ".env.local"}) == "default"
+    assert environment_of(".env") == "development"
+    assert environment_of(".env.production") == "production"
+    assert environment_of(".env.test") == "test"
+    assert environment_of(".env.Staging") == "staging"
+    # A plain list of secrets calls a bare .env `local`.
+    assert environment_of(".env", "local") == "local"
     for name in (".env.example", ".env.sample", ".env.local.template", ".envrc", "env", ".env.", ".env.a b"):
         assert environment_of(name) is None, name
 
 
-def test_an_environment_is_written_back_to_the_file_it_came_from():
-    assert file_for("prod", {"prod": ".env.production"}) == ".env.production"
-    assert file_for("prod", {}) == ".env.prod"
-    assert file_for("local", {}) == ".env"
+def test_an_environment_has_one_file():
+    assert file_for("development") == ".env"
+    assert file_for("production") == ".env.production"
+    assert file_for("test") == ".env.test"
+    assert file_for("local") == ".env.local"
+    assert file_for("local", "local") == ".env"
+
+
+def test_a_project_is_laid_out_in_three_environments_and_any_other_it_has():
+    assert checkout.columns([]) == ["development", "production", "test"]
+    assert checkout.columns(["staging", "production", "ci"]) == ["development", "production", "test", "ci", "staging"]
 
 
 def test_only_the_files_git_does_not_commit_are_secrets(tmp_path):
     git(tmp_path, "init", "-q")
-    for name, text in {".env": "A=1\n", ".env.prod": "B=2\n", ".env.example": "A=\n", ".env.ci": "C=3\n"}.items():
+    for name, text in {".env": "A=1\n", ".env.production": "B=2\n", ".env.example": "A=\n", ".env.ci": "C=3\n"}.items():
         (tmp_path / name).write_text(text)
     git(tmp_path, "add", ".env.ci")
     git(tmp_path, "commit", "-qm", "ci")
-    assert env_files(tmp_path) == {"local": ".env", "prod": ".env.prod"}
+    assert env_files(tmp_path) == {"development": ".env", "production": ".env.production"}
 
 
 def test_a_repository_is_the_same_however_it_is_written():
