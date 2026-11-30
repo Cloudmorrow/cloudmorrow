@@ -185,6 +185,19 @@ def test_purging_an_environment(client, auth):
     assert client.get("/api/secrets", params={"env": "test"}, headers=auth).json() == []
 
 
+def test_an_environment_is_renamed_with_everything_in_it(client, auth):
+    client.post("/api/secrets/import", json={"environment": "local", "entries": {"A": "1", "B": "two"}}, headers=auth)
+    client.post("/api/secrets/import", json={"environment": "production", "entries": {"A": "9"}}, headers=auth)
+    moved = client.post("/api/secrets/environment/local/rename", json={"to": "development"}, headers=auth)
+    assert moved.json() == {"environment": "development", "was": "local", "moved": 2}
+    assert client.get("/api/secrets/export?env=development&format=json", headers=auth).json() == {"A": "1", "B": "two"}
+    assert client.get("/api/secrets/export?env=local&format=json", headers=auth).json() == {}
+    # Never poured into one that holds something.
+    taken = client.post("/api/secrets/environment/development/rename", json={"to": "production"}, headers=auth)
+    assert taken.status_code == 409
+    assert client.post("/api/secrets/environment/x/rename", json={"to": "Not OK"}, headers=auth).status_code == 400
+
+
 def test_bad_environments_and_keys_are_refused(client, auth):
     assert client.get("/api/secrets/item/K", params={"env": "NOT VALID"}, headers=auth).status_code == 400
     assert (

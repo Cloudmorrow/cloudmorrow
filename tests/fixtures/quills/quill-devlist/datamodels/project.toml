@@ -2,7 +2,7 @@
 id = "devlist.project"
 version = 1
 label = "Project"
-description = "A piece of software, where its code is, and its secrets' vault."
+description = "A piece of software, where its code is, and where its secrets are kept."
 scopes = ["personal"]
 title = "name"
 
@@ -10,4 +10,3 @@ title = "name"
 name = { kind = "string", required = true }
 repo = { kind = "url" }
 vault = { kind = "string", indexed = true }
-env_files = { kind = "json" }

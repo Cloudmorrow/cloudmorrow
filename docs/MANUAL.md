@@ -2578,6 +2578,7 @@ curl -s $CLOUDMORROW/api/notifications -H "Authorization: Bearer $TOKEN"
 | `POST` | `/api/secrets/import` | set many at once — what a `.env` becomes |
 | `GET` | `/api/secrets/export?env=` | a `.env` file, or `&format=json` |
 | `DELETE` | `/api/secrets/environment/{env}` | drop a whole environment |
+| `POST` | `/api/secrets/environment/{env}/rename` | call an environment something else (`{"to": "development"}`); refused when that name holds something |
 | `DELETE` | `/api/secrets/vault/{vault}` | drop a whole vault |
 | `GET` | `/api/types` | every kind of data there is: fields, scopes, what is sealed, who uses it |
 | `GET` | `/api/quills` | the installed Quills, each with its screens and its datamodels in full |

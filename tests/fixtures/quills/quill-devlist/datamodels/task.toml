@@ -1,0 +1,13 @@
+[datamodel]
+id = "devlist.task"
+version = 1
+label = "Task"
+description = "One thing to do on a project."
+scopes = ["personal"]
+title = "title"
+ordered_within = ["project", "lane"]
+
+[fields]
+project = { kind = "link", to = "devlist.project", required = true, indexed = true, on_delete = "cascade" }
+title = { kind = "string", required = true }
+lane = { kind = "enum", values = ["todo", "doing", "done"], labels = ["To Do", "Doing", "Done"], default = "todo", indexed = true }

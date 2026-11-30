@@ -883,8 +883,11 @@ export async function renderRecordSheet(at, modelId, id, arg) {
   const setBy = new Set(onScreen ? [] : Object.values(screen.made_as || {}).flatMap((f) => Object.keys(f)));
   // A link whose datamodel is not here — not yours to read, so the server
   // left it out — is left off too, rather than drawn as a picker of nothing.
+  // Where a project's secrets are kept (a list's `vault`) is nobody's to type:
+  // kit_projects.js writes it once, and a box for it would only write over that.
+  const kept = onScreen && screen.kit === "list" ? screen.vault : null;
   const fields = model.fields.filter((f) => f.name !== title && !setBy.has(f.name) && (!wanted || wanted.has(f.name)) &&
-    (f.kind !== "link" || !f.to || quill.models[f.to]));
+    f.name !== kept && (f.kind !== "link" || !f.to || quill.models[f.to]));
   // In the order the screen names them, when it does.
   if (wanted) fields.sort((a, b) => screen.fields.indexOf(a.name) - screen.fields.indexOf(b.name));
   const links = await linkTitles(quill, fields.filter((f) => f.kind === "link"), record, model);
@@ -954,7 +957,7 @@ export async function renderRecordSheet(at, modelId, id, arg) {
   }) + `
     <main>
       ${previewable(record) ? `<figure class="sheet-preview" aria-busy="true"></figure>` : ""}
-      <div class="editor record${looked ? " read-only" : ""}">
+      <div class="editor record${looked ? " read-only" : ""}${own && own.snug ? " snug" : ""}">
         <input class="title" data-field="${esc(title)}" placeholder="${esc(fieldOf(model, title).label)}" value="${esc(record.fields[title] ?? "")}" autocapitalize="sentences" enterkeyhint="next"${looked ? " readonly" : ""}>
         <p class="stamp"><span class="when">${esc(formatDate(seconds(record.updated_at) || Date.now() / 1000, { long: true }))}</span>${
           left ? `<span class="expires"> · ${esc(left)}</span>` : ""}<span class="status"></span></p>
@@ -979,7 +982,11 @@ export async function renderRecordSheet(at, modelId, id, arg) {
   if (preview) showPreview(preview, model, record);
   // What the kit adds under the fields, when it does: what links here, a
   // snapshot's attestations. Filled as it arrives; a failure leaves it empty.
-  if (own && own.section) own.section(app.querySelector(".own-slot"), record).catch(() => {});
+  // A section that writes the record itself — where a project's secrets are
+  // kept, once — hands back what it became, so the sheet saves over that.
+  if (own && own.section) {
+    own.section(app.querySelector(".own-slot"), record, (changed) => { if (editor === ed) ed.record = changed; }).catch(() => {});
+  }
   // A secret is still a password box with its eye, only not one to type in.
   if (looked) for (const el of app.querySelectorAll(".editor input")) el.readOnly = true;
   if (own && own.wire && !looked) own.wire(app.querySelector(".editor"));
