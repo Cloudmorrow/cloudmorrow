@@ -6,8 +6,9 @@
    names down and the environments across — development, production, test,
    and any other it has — with a cell to tap for each value, a sheet that
    adds a name to several environments at once, .env files in and out, and
-   the commands that do the same in a terminal, to copy. Above it are the
-   project's tasks, when the Quill has a board of things that link to projects. Where the
+   the commands that do the same in a terminal, to copy. Above it is the
+   project's board — the Quill's board of things that link to projects, its
+   lanes with this project's cards only — when the Quill has one. Where the
    secrets are kept is the bound field, which nobody is asked about: it is
    written once, from the project's name, and stays when the name changes.
 
@@ -22,7 +23,7 @@
 
 import { api, apiRaw, esc, toast } from "./core.js";
 import { ask, askText, openSheet } from "./dialog.js";
-import { fieldOf, mayWrite, sheetHash, titleOf } from "./kit.js";
+import { boardData, drawBoard, fieldOf, mayWrite, titleOf } from "./kit.js";
 
 const EXAMPLES = new Set(["example", "examples", "sample", "template", "dist", "defaults", "schema"]);
 const NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
@@ -144,7 +145,7 @@ export function projectsSheet(at, model) {
 
 // -- its tasks ---------------------------------------------------------------------------
 /** The Quill's board of things on projects, when it has one: [screen, its
-    model, the field that says which project, whether the board is one per project]. */
+    model, the field that says which project]. */
 function boardOf(quill, model) {
   for (const screen of quill.screens || []) {
     const cards = screen.kit === "board" ? quill.models[screen.model] : null;
@@ -152,7 +153,7 @@ function boardOf(quill, model) {
     const here = (f) => f && f.kind === "link" && f.to === model.id;
     const group = screen.group ? fieldOf(cards, screen.group) : null;
     const by = here(group) ? group : cards.fields.find((f) => here(f) && f.required);
-    if (by) return [screen, cards, by, by === group];
+    if (by) return [screen, cards, by];
   }
   return null;
 }
@@ -161,42 +162,14 @@ async function fillTasks(at, model, record, slot) {
   const { quill } = at;
   const found = boardOf(quill, model);
   if (!found) return;
-  const [board, cards, by, perProject] = found;
-  const lane = fieldOf(cards, board.lane);
-  const lanes = lane && lane.kind === "enum" ? lane.values.map((v, i) => [v, (lane.labels && lane.labels[i]) || v]) : [];
-  const done = typeof board.done === "string" ? board.done : lanes.length ? lanes[lanes.length - 1][0] : null;
-  const title = board.title || cards.title;
-  const noun = cards.label.toLowerCase();
-  const url = `/api/records/${encodeURIComponent(cards.id)}`;
-  const boardHash = `#/q/${encodeURIComponent(quill.id)}/${encodeURIComponent(board.id)}` +
-    (perProject ? `/${encodeURIComponent(record.id)}` : "");
-  const writes = mayWrite(cards);
-  const draw = async () => {
-    const all = await api("GET", `${url}?${encodeURIComponent(by.name)}=${encodeURIComponent(record.id)}`);
-    const order = (r) => { const i = lanes.findIndex(([v]) => v === r.fields[lane.name]); return i < 0 ? 0 : i; };
-    const open = all.filter((r) => !lane || r.fields[lane.name] !== done).sort((a, b) => order(b) - order(a));
-    const finished = all.length - open.length;
-    const said = (r) => (lanes.find(([v]) => v === r.fields[lane.name]) || lanes[0] || ["", ""])[1];
-    slot.innerHTML = `<p class="group-label">${esc(cards.label)}s</p>` +
-      (open.length ? `<div class="group kit-list">${open.map((r) =>
-        `<a class="row project-task" href="${sheetHash({ quill, screen: board }, cards.id, r.id)}"><span class="main">` +
-        `<span class="title">${esc(titleOf(cards, r, title))}</span></span>` +
-        (lanes.length ? `<span class="lane-said">${esc(said(r))}</span>` : "") + `</a>`).join("")}</div>`
-        : `<p class="data-note">${all.length ? `Nothing left to do.` : `No ${esc(noun)}s yet.`}</p>`) +
-      `<div class="secrets-bar">` +
-      (writes ? `<button type="button" class="chip task-add">+ Add ${esc(noun)}</button>` : "") +
-      `<a class="chip" href="${boardHash}">Open the board${finished ? ` · ${finished} done` : ""}</a></div>`;
-    const add = slot.querySelector(".task-add");
-    if (add) add.addEventListener("click", async () => {
-      const text = ((await askText(`New ${noun}`, "", { yes: "Add" })) || "").trim();
-      if (!text) return;
-      const fields = { [by.name]: record.id, [title]: text };
-      if (lanes.length) fields[lane.name] = lanes[0][0];
-      try { await api("POST", url, { fields }); } catch (err) { toast(err.message); return; }
-      draw();
-    });
-  };
-  await draw();
+  const [board, cards, by] = found;
+  // The Quill's board, with this project's cards only: its lanes, the plus
+  // on each, ticking and dragging, all as on the Board screen. That board
+  // stays, every project's tasks together.
+  const here = { quill, screen: board };
+  const data = await boardData(here, { [by.name]: record.id });
+  slot.innerHTML = `<p class="group-label">${esc(cards.label)}s</p><div class="listing project-board"></div>`;
+  drawBoard(slot.querySelector(".project-board"), here, data, { where: titleOf(model, record), empty: "" });
 }
 
 // -- its secrets -------------------------------------------------------------------------

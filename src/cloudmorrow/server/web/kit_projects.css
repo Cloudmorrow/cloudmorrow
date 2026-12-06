@@ -1,15 +1,39 @@
-/* Projects (kit_projects.js): a project's tasks and its table of secrets on
+/* Projects (kit_projects.js): a project's board and its table of secrets on
    its sheet, and the two buttons over a list of secrets. */
 
 .secrets-bar { display: flex; gap: 8px; margin: 0 4px 12px; flex-wrap: wrap; }
 .secrets-bar a.chip { text-decoration: none; }
-.project-tasks .secrets-bar { margin-top: 10px; }
 .own-slot code { font-size: 14px; }
 /* A project's fields are a few lines over its tasks and secrets, not a page to write on. */
 .editor.record.snug { min-height: 0; }
 
-.row.project-task { text-decoration: none; color: var(--ink); padding-right: 12px; }
-.row.project-task .lane-said { flex: none; color: var(--muted); font-size: 14px; }
+/* The project's board: the Board screen's lanes (kit.css), this project's
+   cards only. Every lane is drawn, an empty one too, phone or not: its plus
+   is the only way to add a task here, there being no pen on a project's
+   page. The lanes go side by side by the room the page has, which on a
+   computer is the page beside the list, not the window. */
+.project-tasks { margin-bottom: 18px; }
+.project-board { container-type: inline-size; }
+.project-board .lane-empty { display: block; }
+/* Stronger than kit.css's stacked lanes, which space a lane by the one before it having cards. */
+.listing.project-board .board .lane .group-label.group-label,
+.listing.project-board .board .lane ~ .lane .group-label.group-label { margin-top: 4px; }
+.project-board .board .lane ~ .lane { margin-top: 14px; }
+@container (min-width: 560px) {
+  .project-board .board {
+    display: grid;
+    grid-template-columns: repeat(var(--lanes, 3), minmax(0, 1fr));
+    gap: 0 14px;
+    align-items: start;
+  }
+  .project-board .board .lane ~ .lane { margin-top: 0; }
+  .project-board .lane { min-width: 0; min-height: 80px; }
+  .project-board .lane .row.card .title { white-space: normal; overflow-wrap: anywhere; }
+}
+@container (max-width: 559px) {
+  /* Too narrow for columns, whatever the window: the lanes stack. */
+  .project-board .board { display: block; }
+}
 
 /* The names down, the environments across. On a phone it scrolls sideways
    under a name that stays put. */

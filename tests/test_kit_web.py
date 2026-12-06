@@ -439,11 +439,18 @@ def test_the_access_the_kit_reads_is_the_one_the_server_sends(client, tasks_quil
     assert tasks["screens"], "a board you may read is still drawn"
 
 
+def _board() -> str:
+    """The board: its screen, what it reads, and its lanes drawn — the last
+    two also what a project's page draws its board with (kit_projects.js)."""
+    return "\n".join(js_code(_function(KIT_JS, name)) for name in ("renderBoard", "boardData", "drawBoard"))
+
+
 def test_a_board_you_may_only_read_is_one_you_look_at():
-    board = js_code(_function(KIT_JS, "renderBoard"))
+    board = _board()
     assert "const writes = mayWrite(model);" in board
     # No add row or pen, no new board, no ticking, no dragging.
-    assert "const canAdd = (!groupModel || group) && writes &&" in board
+    assert "const canAdd = writes && (!laneModel || lanes.length > 0);" in board
+    assert "const board = groupModel && !group ? null : await boardData(" in board
     assert '(writes ? `<button class="compose"' in board
     assert 'mayWrite(groupModel) ? `<button class="chip new-group"' in board
     assert "writes && canDrag()" in board and "if (writes) wireDragging();" in board
@@ -458,7 +465,7 @@ def test_a_held_card_is_a_slot_that_moves_through_the_lanes():
     is not dragged on its own, and while held the card is a dashed slot
     that moves to where it would land; letting go elsewhere puts it back."""
     helper = js_code(_function(KIT_JS, "dragLanes"))
-    board = js_code(_function(KIT_JS, "renderBoard"))
+    board = _board()
     view = (WEB / "kit_view.js").read_text(encoding="utf-8")
     # The board's cards and the view kit's lanes share the one helper.
     assert 'card: ".row.card", lane: ".lane", group: ".group",' in board
@@ -488,7 +495,7 @@ def test_a_held_card_is_a_slot_that_moves_through_the_lanes():
 
 def test_a_lane_has_a_plus_that_makes_a_card_in_it():
     """Under each lane's name a plus opens the pen's sheet with the card already in that lane."""
-    board = js_code(_function(KIT_JS, "renderBoard"))
+    board = _board()
     assert 'class="lane-add" data-lane="${esc(lane)}" aria-label="New ${esc(noun)} in ${esc(label)}"' in board
     # Only where the pen would be: a board you may only read has no plus.
     assert "${esc(label)}${canAdd" in board
@@ -496,13 +503,38 @@ def test_a_lane_has_a_plus_that_makes_a_card_in_it():
     assert "given: { ...given, [laneField.name]: lane }" in board
     # The plus and the pen make a card the same way, on the same sheet.
     assert "createSheet(quill, model, title, make, {" in board
-    assert "if (canAdd) wirePen(quill, model, title, make, offer);" in board
+    assert "if (drawn.canAdd) wirePen(quill, model, title, drawn.make, drawn.offer);" in board
     assert ".lane-add" in (WEB / "base.css").read_text(encoding="utf-8"), "the plus is a ghost button like the rest"
+
+
+def test_a_board_card_keeps_its_circle_beside_select():
+    """A card's circle is a `.check`, as Select's ring is: the ring's rules,
+    which hide it until Select, are for the ring alone (aria-hidden)."""
+    assert 'export const circle = (state) => `<span class="check ${state}">' in KIT_JS
+    assert "main.selecting .listing .check[aria-hidden] { display: inline-flex; }" in KIT_CSS
+    assert ".listing .check {" not in KIT_CSS and ".listing .check svg" not in KIT_CSS
+
+
+def test_a_project_page_has_the_board_with_its_own_tasks():
+    """A project's page draws the Quill's board, its lanes with this project's
+    cards only; the Board screen stays, every project's together."""
+    projects = js_code((WEB / "kit_projects.js").read_text(encoding="utf-8"))
+    tasks = js_code(_function(projects, "fillTasks"))
+    assert "const data = await boardData(here, { [by.name]: record.id });" in tasks
+    assert 'drawBoard(slot.querySelector(".project-board"), here, data,' in tasks
+    assert '{ where: titleOf(model, record), empty: "" });' in tasks
+    assert "askText" not in tasks and "Open the board" not in projects
+    # The project every card here is on is not said under each.
+    assert "[].concat(screen.subtitle || []).filter((n) => !(n in only))" in js_code(_function(KIT_JS, "boardData"))
+    css = (WEB / "kit_projects.css").read_text(encoding="utf-8")
+    # No pen on the page: every lane, and its plus, is there on a phone too.
+    assert ".project-board .lane-empty { display: block; }" in css
+    assert ".project-board { container-type: inline-size; }" in css
 
 
 def test_the_sheet_that_makes_a_card_offers_its_body():
     """A board's `body` is on the sheet that makes a card, so subtasks are typed as it is made."""
-    board = js_code(_function(KIT_JS, "renderBoard"))
+    board = _board()
     assert "also: screen.body ? [screen.body] : []" in board
     sheet = js_code(_function(KIT_JS, "createSheet"))
     assert "const offered = also.map((n) => fieldOf(model, n))" in sheet
@@ -528,7 +560,7 @@ def test_a_list_you_may_only_read_has_no_pen_and_no_ticking():
 def test_a_row_of_chips_says_what_it_picks():
     """A board's groups and a list's vaults and environments are a row of names;
     a small title over each row says what they are (Board, Vault, Environment)."""
-    board = js_code(_function(KIT_JS, "renderBoard"))
+    board = _board()
     assert '<p class="chips-label">${esc(groupModel.label)}</p><div class="chips">' in board
     grouped = js_code((WEB / "kit_grouped.js").read_text(encoding="utf-8"))
     assert '<p class="chips-label${i ? " sub" : ""}">${esc(f.label)}</p>' in grouped
