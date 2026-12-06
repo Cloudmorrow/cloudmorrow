@@ -394,6 +394,9 @@ function wireFolder(button) {
 // with commas between, so the handler reads it like any string. A name
 // that is nobody here is kept as typed — an address outside — and the
 // field's `outside` warning is shown while one is in it.
+// The person's contacts with an address — their own and the books they
+// share, when the server keeps the `contact` datamodel — are offered after
+// the people: one chosen goes in as its address, its name on the chip.
 let peopleKnown = null;
 export async function peopleList() {
   if (!peopleKnown) {
@@ -402,12 +405,34 @@ export async function peopleList() {
   return peopleKnown;
 }
 
+// Read again at most every half minute, so a contact just added is offered.
+const CONTACT_ADDRESSES = ["email", "work_email", "other_email"];
+let contactsKnown = null;
+let contactsAt = 0;
+export async function contactsList() {
+  if (!contactsKnown || Date.now() - contactsAt > 30000) {
+    contactsAt = Date.now();
+    contactsKnown = api("GET", "/api/records/contact").then((list) => {
+      const out = [];
+      for (const r of Array.isArray(list) ? list : []) {
+        const f = r.fields || {};
+        for (const key of CONTACT_ADDRESSES) {
+          const email = String(f[key] || "").trim();
+          if (email.includes("@") && !out.some((c) => c.email === email)) out.push({ name: String(f.name || email), email });
+        }
+      }
+      return out.sort((a, b) => a.name.localeCompare(b.name));
+    }).catch(() => []);
+  }
+  return contactsKnown;
+}
+
 const splitNames = (text) => String(text || "").split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean);
 
 function peopleWidget(f, value) {
   const names = splitNames(value);
   return `<div class="people-field" data-people="${esc(f.name)}" data-outside="${esc(f.outside || "")}">` +
-    `<div class="people-chips" role="list">${names.map(peopleChip).join("")}` +
+    `<div class="people-chips" role="list">${names.map((n) => peopleChip(n)).join("")}` +
     `<input type="text" class="people-entry" autocomplete="off" autocapitalize="off" spellcheck="false"` +
     ` aria-label="${esc(f.label)}" placeholder="${names.length ? "" : f.required ? "A name, or an address" : "optional"}"></div>` +
     `<input type="hidden" data-field="${esc(f.name)}" value="${esc(names.join(", "))}">` +
@@ -415,9 +440,11 @@ function peopleWidget(f, value) {
     `<p class="people-note" hidden>${esc(f.outside || "")}</p></div>`;
 }
 
-const peopleChip = (name) =>
-  `<span class="people-chip${name.includes("@") ? " outside" : ""}" role="listitem" data-name="${esc(name)}">${esc(name)}` +
-  `<button type="button" class="people-drop" aria-label="Remove ${esc(name)}">×</button></span>`;
+// A chip is the name it sends; a contact's says their name and sends the address.
+const peopleChip = (name, label = "") =>
+  `<span class="people-chip${name.includes("@") ? " outside" : ""}" role="listitem" data-name="${esc(name)}"` +
+  `${label ? ` title="${esc(name)}"` : ""}>${esc(label || name)}` +
+  `<button type="button" class="people-drop" aria-label="Remove ${esc(label || name)}">×</button></span>`;
 
 async function wirePeople(field) {
   const entry = field.querySelector(".people-entry");
@@ -427,7 +454,7 @@ async function wirePeople(field) {
   const note = field.querySelector(".people-note");
   // The server's people, read once for the page (formFields had them too,
   // for the first drawing; here they are read again, cached, for the offers).
-  const people = await peopleList();
+  const [people, contacts] = await Promise.all([peopleList(), contactsList()]);
   const names = () => [...chips.querySelectorAll(".people-chip")].map((c) => c.dataset.name);
   const sync = () => {
     const typed = entry.value.trim();
@@ -435,10 +462,10 @@ async function wirePeople(field) {
     const outside = field.dataset.outside && [...names(), typed].some((n) => n.includes("@"));
     note.hidden = !outside;
   };
-  const add = (name) => {
+  const add = (name, label = "") => {
     name = name.trim().replace(/,$/, "");
     if (!name || names().includes(name)) return;
-    entry.insertAdjacentHTML("beforebegin", peopleChip(name));
+    entry.insertAdjacentHTML("beforebegin", peopleChip(name, label));
     entry.placeholder = "";
   };
   const offer = () => {
@@ -446,10 +473,16 @@ async function wirePeople(field) {
     const have = new Set(names());
     const found = typed ? people.filter((p) => !have.has(p.username) &&
       (p.username.toLowerCase().startsWith(typed) || (p.display_name || "").toLowerCase().includes(typed))) : [];
-    suggest.innerHTML = found.slice(0, 8).map((p) =>
+    const known = typed ? contacts.filter((c) => !have.has(c.email) &&
+      (c.name.toLowerCase().includes(typed) || c.email.toLowerCase().includes(typed))) : [];
+    const shown = found.slice(0, 8);
+    suggest.innerHTML = shown.map((p) =>
       `<button type="button" role="option" data-name="${esc(p.username)}"><b>${esc(p.username)}</b>` +
-      (p.display_name && p.display_name !== p.username ? ` <span>${esc(p.display_name)}</span>` : "") + `</button>`).join("");
-    suggest.hidden = !found.length;
+      (p.display_name && p.display_name !== p.username ? ` <span>${esc(p.display_name)}</span>` : "") + `</button>`).join("") +
+      known.slice(0, 8 - shown.length).map((c) =>
+        `<button type="button" role="option" class="contact" data-name="${esc(c.email)}" data-label="${esc(c.name)}">` +
+        `<b>${esc(c.name)}</b> <span>${esc(c.email)}</span></button>`).join("");
+    suggest.hidden = !suggest.firstElementChild;
   };
   const commit = () => {
     for (const part of splitNames(entry.value)) add(part);
@@ -463,7 +496,7 @@ async function wirePeople(field) {
       if (event.key === "Tab" && !entry.value.trim()) return;
       if (event.key === "Enter" && !suggest.hidden && suggest.firstElementChild) {
         event.preventDefault();
-        add(suggest.firstElementChild.dataset.name);
+        add(suggest.firstElementChild.dataset.name, suggest.firstElementChild.dataset.label);
         entry.value = "";
         suggest.hidden = true;
         sync();
@@ -483,7 +516,7 @@ async function wirePeople(field) {
   suggest.addEventListener("click", (event) => {
     const option = event.target.closest("[data-name]");
     if (!option) return;
-    add(option.dataset.name);
+    add(option.dataset.name, option.dataset.label);
     entry.value = "";
     suggest.hidden = true;
     sync();

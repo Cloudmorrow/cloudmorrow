@@ -588,3 +588,22 @@ rows = [
   "....XXXXXXXX",
   ".....XXXXXX.",
 ]
+
+[[icons]]
+id = "contacts"
+name = "Contacts"
+tags = ["address book", "phone book", "people", "card", "vcard"]
+rows = [
+  "............",
+  "..XXXXXXXX..",
+  "..X......XX.",
+  "..X..XX..X..",
+  "..X.XXXX.XX.",
+  "..X.XXXX.X..",
+  "..X..XX..XX.",
+  "..X.XXXX.X..",
+  "..X.XXXX.XX.",
+  "..X......X..",
+  "..XXXXXXXX..",
+  "............",
+]

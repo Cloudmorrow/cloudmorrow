@@ -118,6 +118,9 @@ km   = { kind = "int", required = true }
 # A string field may say `suggest = "people"`: the form offers the server's
 # people as it is typed, names with commas between; `outside = "…"` is the
 # warning shown while a name that is nobody here — an address — is in it.
+# The person's contacts with an address (the foundational `contact`, when
+# the server keeps it: their own and the books they share) are offered
+# after the people; one chosen goes in as its address, its name on the chip.
 # A field with `extra = true` waits behind one link naming the extra fields
 # (Cc, Bcc) until it is pressed. A string field may say `pick = "folder"`:
 # on the web it is picked from a sheet of the drive's folders — any share,

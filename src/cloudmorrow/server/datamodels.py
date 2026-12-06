@@ -108,7 +108,8 @@ class Field:
     # datamodel that lives in a space.
     managed: bool = False
     # How a form draws it, for an action's field: `suggest = "people"` offers
-    # the server's people as it is typed (names with commas between);
+    # the server's people as it is typed (names with commas between), and
+    # then the person's contacts with an address, which go in as it;
     # `outside` is a warning shown when what is typed is not one of them —
     # an address outside the server; `extra` keeps it behind a "more" on the
     # form until wanted, as Cc and Bcc are.
