@@ -271,19 +271,6 @@ async function renderBoard(at, arg) {
   const { quill, screen } = at;
   const model = quill.models[screen.model];
   const title = titleField(at, model);
-  const laneField = fieldOf(model, screen.lane);
-  // Lanes that are records — a pipeline's stages — are read below, once the
-  // group is known; an enum's are there already.
-  const laneModel = laneField.kind === "link" ? quill.models[laneField.to] : null;
-  let lanes = laneModel ? [] : lanesOf(laneField);
-  let first = null;
-  let doneLane = null;
-  const stateOf = (value) => (value === doneLane ? "done" : value === first ? "" : "part");
-  // A card whose lane is not one of these — none yet, or a stage since
-  // deleted — is drawn in the first, where it can be moved from.
-  // Said under a card's title: one field, or a few with a dot between.
-  const underFields = [].concat(screen.subtitle || []).map((n) => fieldOf(model, n)).filter(Boolean);
-  const laneOf = (r) => (lanes.some(([lane]) => lane === r.fields[laneField.name]) ? r.fields[laneField.name] : first);
 
   // The groups, when the board has them: the chips across the top, each a
   // record of the model the group field links to.
@@ -305,20 +292,6 @@ async function renderBoard(at, arg) {
     }
     store.set(remembered, group ? group.id : null);
   }
-  const listUrl = () => recordsUrl(model.id) +
-    (group ? `?${encodeURIComponent(groupField.name)}=${encodeURIComponent(group.id)}` : "");
-  let records = groupModel && !group ? [] : await api("GET", listUrl());
-  const said = await linkTitles(quill, underFields);
-  if (laneModel && (!groupModel || group)) {
-    lanes = await recordLanes(laneModel, groupModel, group);
-    const done = screen.done && typeof screen.done === "object"
-      ? lanes.find((lane) => Object.entries(screen.done).every(([k, v]) => lane[2].fields[k] === v)) : null;
-    doneLane = done ? done[0] : null;
-  }
-  if (lanes.length) {
-    first = lanes[0][0];
-    if (doneLane === null) doneLane = typeof screen.done === "string" ? screen.done : lanes[lanes.length - 1][0];
-  }
 
   const name = group ? titleOf(groupModel, group) : screen.label;
   // The groups, and on the end of them the way to start another. The row
@@ -331,15 +304,8 @@ async function renderBoard(at, arg) {
   const actions = (group
     ? `<a class="button" href="${sheetHash(at, groupModel.id, group.id)}" aria-label="${esc(groupModel.label)} details">${own.more}</a>`
     : "") + (writes ? `<button class="compose" aria-label="New ${esc(model.label.toLowerCase())}">${icons.compose}</button>` : "");
-  const canAdd = (!groupModel || group) && writes && (!laneModel || lanes.length > 0);
-  const noun = model.label.toLowerCase();
-  const given = { [laneField.name]: first };
-  if (group) given[groupField.name] = group.id;
-  const offer = { given, where: group ? titleOf(groupModel, group) : "", also: screen.body ? [screen.body] : [] };
-  const make = async (fields) => {
-    records.push(await api("POST", recordsUrl(model.id), { fields }));
-    show();
-  };
+  // Read before the page is drawn, so the lanes come up with their cards in.
+  const board = groupModel && !group ? null : await boardData(at, group ? { [groupField.name]: group.id } : {});
   mount(nav({ title: name }) + `
     <main>
       ${heading(name, !groupModel || group ? actions : "")}
@@ -349,6 +315,77 @@ async function renderBoard(at, arg) {
     </main>` + tabs(at.tab));
   wireShell();
   const listing = app.querySelector(".listing");
+  if (!board) {
+    listing.innerHTML = `<p class="empty mascot"><b>No ${esc(groupModel.label.toLowerCase())} yet</b>${
+      mayWrite(groupModel) ? "Start one above, and it will show up here." : "When there is one, it will show up here."}</p>`;
+  } else {
+    const drawn = drawBoard(listing, at, board, { where: group ? titleOf(groupModel, group) : "" });
+    // New records go in the first lane of the group on screen — or, from a
+    // lane's own plus, in that lane. The sheet offers the body too, so a
+    // card's subtasks are typed as it is made rather than on a second visit.
+    if (drawn.canAdd) wirePen(quill, model, title, drawn.make, drawn.offer);
+  }
+  const more = app.querySelector(".new-group");
+  if (more) more.addEventListener("click", () => newGroup(at, groupModel));
+}
+
+/** What a board draws, read from the server: its lanes and its cards, those
+    whose fields are *only* (a group on the Board screen, a project on the
+    project's page — kit_projects.js). *at* is the board screen's. */
+export async function boardData(at, only = {}) {
+  const { quill, screen } = at;
+  const model = quill.models[screen.model];
+  const laneField = fieldOf(model, screen.lane);
+  // Lanes that are records — a pipeline's stages — are read from the
+  // server, those of the group on screen; an enum's are there already.
+  const laneModel = laneField.kind === "link" ? quill.models[laneField.to] : null;
+  const groupField = screen.group ? fieldOf(model, screen.group) : null;
+  const groupModel = groupField ? quill.models[groupField.to] : null;
+  const group = groupField && only[groupField.name] ? { id: only[groupField.name] } : null;
+  const query = Object.entries(only).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+  const listUrl = () => recordsUrl(model.id) + (query ? `?${query}` : "");
+  const records = await api("GET", listUrl());
+  // Said under a card's title: one field, or a few with a dot between —
+  // not one every card here has the same of, as the project on its page.
+  const underFields = [].concat(screen.subtitle || []).filter((n) => !(n in only))
+    .map((n) => fieldOf(model, n)).filter(Boolean);
+  const said = await linkTitles(quill, underFields);
+  const lanes = laneModel ? await recordLanes(laneModel, groupModel, group) : lanesOf(laneField);
+  let doneLane = null;
+  if (laneModel) {
+    const done = screen.done && typeof screen.done === "object"
+      ? lanes.find((lane) => Object.entries(screen.done).every(([k, v]) => lane[2].fields[k] === v)) : null;
+    doneLane = done ? done[0] : null;
+  }
+  const first = lanes.length ? lanes[0][0] : null;
+  if (lanes.length && doneLane === null) doneLane = typeof screen.done === "string" ? screen.done : lanes[lanes.length - 1][0];
+  return { model, laneField, laneModel, lanes, first, doneLane, records, listUrl, underFields, said, only };
+}
+
+/** A board's lanes and cards, drawn into *listing* from what boardData read:
+    ticking, dragging, a plus on each lane and the menu on each card. What it
+    gives back is how a card is made here, for a pen to use. *where* is said
+    on the sheet that makes one ("To Do on Website"); *empty* is what is said
+    when there is nothing yet, the mascot pointing at the pen unless told. */
+export function drawBoard(listing, at, data, { where = "", empty = null } = {}) {
+  const { quill, screen } = at;
+  const { model, laneField, laneModel, lanes, first, doneLane, listUrl, underFields, said, only } = data;
+  let { records } = data;
+  const title = titleField(at, model);
+  const writes = mayWrite(model);
+  const stateOf = (value) => (value === doneLane ? "done" : value === first ? "" : "part");
+  // A card whose lane is not one of these — none yet, or a stage since
+  // deleted — is drawn in the first, where it can be moved from.
+  const laneOf = (r) => (lanes.some(([lane]) => lane === r.fields[laneField.name]) ? r.fields[laneField.name] : first);
+  const canAdd = writes && (!laneModel || lanes.length > 0);
+  const noun = model.label.toLowerCase();
+  const given = { [laneField.name]: first, ...only };
+  const offer = { given, where, also: screen.body ? [screen.body] : [] };
+  const make = async (fields) => {
+    records.push(await api("POST", recordsUrl(model.id), { fields }));
+    show();
+  };
+  const nothing = () => (empty === null ? emptyList(model, writes) : empty);
 
   const card = (r) => {
     const state = stateOf(laneOf(r));
@@ -372,11 +409,6 @@ async function renderBoard(at, arg) {
         <span class="title">${esc(titleOf(model, r, title))}</span>${meta ? `<span class="meta">${meta}</span>` : ""}</a></div>`;
   };
   const show = () => {
-    if (groupModel && !group) {
-      listing.innerHTML = `<p class="empty mascot"><b>No ${esc(groupModel.label.toLowerCase())} yet</b>${
-        mayWrite(groupModel) ? "Start one above, and it will show up here." : "When there is one, it will show up here."}</p>`;
-      return;
-    }
     if (!lanes.length) {
       listing.innerHTML = `<p class="empty mascot"><b>No lanes yet</b>This board's lanes are ${
         esc(laneModel.label.toLowerCase())} records, and there are none here yet.</p>`;
@@ -386,7 +418,7 @@ async function renderBoard(at, arg) {
     // the mascot points at the pen; on a computer the columns are there
     // with their pluses, and the mascot is not (kit.css).
     if (!records.length && !canAdd) {
-      listing.innerHTML = emptyList(model, writes);
+      listing.innerHTML = nothing();
       return;
     }
     // Each lane is wrapped, which the phone cannot tell — a plain block
@@ -394,7 +426,7 @@ async function renderBoard(at, arg) {
     // columns. A lane with nothing in it is hidden rather than skipped,
     // because on a board of columns an empty one is still somewhere to
     // drop a card.
-    listing.innerHTML = (records.length ? "" : emptyList(model, writes)) +
+    listing.innerHTML = (records.length ? "" : nothing()) +
       `<div class="board" style="--lanes: ${lanes.length}">` + lanes.map(([lane, label]) => {
       const rows = records.filter((r) => laneOf(r) === lane)
         .sort((a, b) => a.position - b.position);
@@ -416,7 +448,7 @@ async function renderBoard(at, arg) {
         const lane = button.dataset.lane;
         const label = (lanes.find(([value]) => value === lane) || [])[1] || lane;
         createSheet(quill, model, title, make, {
-          ...offer, given: { ...given, [laneField.name]: lane }, where: [label, offer.where].filter(Boolean).join(" on "),
+          ...offer, given: { ...given, [laneField.name]: lane }, where: [label, where].filter(Boolean).join(" on "),
         });
       });
     }
@@ -437,7 +469,7 @@ async function renderBoard(at, arg) {
   };
 
   recordMenus(listing, at, model, () => records, async () => {
-    records = groupModel && !group ? [] : await api("GET", listUrl());
+    records = await api("GET", listUrl());
     show();
   });
 
@@ -462,13 +494,7 @@ async function renderBoard(at, arg) {
   }
 
   show();
-
-  // New records go in the first lane of the group on screen — or, from a
-  // lane's own plus, in that lane. The sheet offers the body too, so a
-  // card's subtasks are typed as it is made rather than on a second visit.
-  if (canAdd) wirePen(quill, model, title, make, offer);
-  const more = app.querySelector(".new-group");
-  if (more) more.addEventListener("click", () => newGroup(at, groupModel));
+  return { canAdd, make, offer };
 }
 
 /** A board's lanes when they are records: [id, title, record], in their order,
