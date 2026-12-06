@@ -44,7 +44,8 @@ from cloudmorrow.locations import config_dir
 FILENAME = "mounts.json"
 
 # How long to give the mount command. rclone waits for the mount to be
-# ready before it returns; Finder pops a dialog and hangs on a bad address.
+# ready before it returns; Finder pops a dialog and hangs on a bad address,
+# and can sit on a macOS permission question for as long as nobody answers.
 MOUNT_TIMEOUT = 90
 
 MACOS = "darwin"
@@ -56,6 +57,16 @@ MACOS_VOLUMES = Path("/Volumes")
 
 class MountError(RuntimeError):
     """The mount or unmount did not happen; the message says why."""
+
+
+class MountTimeout(MountError):
+    """A command gave no answer in `MOUNT_TIMEOUT` seconds and was stopped.
+
+    A MountError like any other, so every caller that says why a mount failed
+    says this too rather than falling over. Finder is the one that can still
+    finish afterwards: it mounts in a process of its own, which outlives the
+    `osascript` we stop.
+    """
 
 
 @dataclass(slots=True, frozen=True)
@@ -211,7 +222,12 @@ def _run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
     """
     if "stdout" not in kwargs and "stderr" not in kwargs:
         kwargs["capture_output"] = True
-    return subprocess.run(command, text=True, timeout=MOUNT_TIMEOUT, **kwargs)
+    try:
+        return subprocess.run(command, text=True, timeout=MOUNT_TIMEOUT, **kwargs)
+    except subprocess.TimeoutExpired:
+        raise MountTimeout(f"{Path(command[0]).name} gave no answer in {MOUNT_TIMEOUT} seconds") from None
+    except OSError as exc:
+        raise MountError(f"could not run {Path(command[0]).name}: {exc}") from None
 
 
 def _failed(what: str, result: subprocess.CompletedProcess, log: Path | None = None) -> MountError:
@@ -241,7 +257,19 @@ def _mount_finder(name: str, url: str, username: str, secret: str) -> Mount:
         f"as user name {applescript_string(username)} "
         f"with password {applescript_string(secret)}"
     )
-    result = _run(["osascript"], input=script)
+    try:
+        result = _run(["osascript"], input=script)
+    except MountTimeout:
+        # Finder may well have got there in the end: the mount is its own
+        # work, not osascript's. If the volume is up, that is a mount.
+        path = _finder_mounted(url)
+        if path is not None:
+            return Mount(name=name, path=path, url=url, tool="finder")
+        raise MountTimeout(
+            f"Finder did not finish mounting {name} in {MOUNT_TIMEOUT} seconds. "
+            "Look for a macOS question waiting for an answer; if the share shows up "
+            "under /Volumes later, Mount it again and it is listed here."
+        ) from None
     if result.returncode != 0:
         raise _failed(f"could not mount {name}", result)
     return Mount(name=name, path=_finder_mountpoint(url, name), url=url, tool="finder")
@@ -253,10 +281,15 @@ def _finder_mountpoint(url: str, name: str) -> Path:
     Usually `/Volumes/<name>`, but `/Volumes/<name>-1` when something else
     already had the name, so the real answer is read back rather than assumed.
     """
+    return _finder_mounted(url) or default_mountpoint(name)
+
+
+def _finder_mounted(url: str) -> Path | None:
+    """The path *url* is mounted at, if `mount` lists it."""
     try:
         listing = _run(["mount"]).stdout
-    except (OSError, subprocess.SubprocessError):
-        listing = ""
+    except MountError:
+        return None
     wanted = url.rstrip("/")
     for line in listing.splitlines():
         head, sep, rest = line.partition(" on ")
@@ -264,7 +297,7 @@ def _finder_mountpoint(url: str, name: str) -> Path:
             path = rest.split(" (", 1)[0].strip()
             if path:
                 return Path(path)
-    return default_mountpoint(name)
+    return None
 
 
 # -- Linux: rclone ----------------------------------------------------------------

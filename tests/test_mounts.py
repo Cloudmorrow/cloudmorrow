@@ -20,13 +20,16 @@ URL = "https://cloudmorrow.example/dav/media/"
 class Shell:
     """Stands in for every command `mounts` runs, and remembers each one."""
 
-    def __init__(self, *, fail: str | None = None, mount_listing: str = "") -> None:
+    def __init__(self, *, fail: str | None = None, hang: str | None = None, mount_listing: str = "") -> None:
         self.calls: list[tuple[list[str], dict]] = []
         self.fail = fail
+        self.hang = hang
         self.mount_listing = mount_listing
 
     def __call__(self, command: list[str], **kwargs) -> subprocess.CompletedProcess:
         self.calls.append((command, kwargs))
+        if self.hang and command[0] == self.hang:
+            raise mounts.MountTimeout(f"{command[0]} gave no answer in {mounts.MOUNT_TIMEOUT} seconds")
         if self.fail and command[0] == self.fail:
             return subprocess.CompletedProcess(command, 1, stdout="", stderr="boom\nno such host")
         if Path(command[0]).name == "rclone" and command[1:2] == ["obscure"]:
@@ -168,6 +171,43 @@ def test_on_a_mac_finder_mounts_it_and_says_where(macos, not_mounted, monkeypatc
 def test_on_a_mac_the_volume_is_assumed_when_mount_does_not_list_it(macos, not_mounted, monkeypatch):
     monkeypatch.setattr(mounts, "_run", Shell())
     assert mounts.mount("media", URL, "bram", "the-token").path == Path("/Volumes/media")
+
+
+def test_a_command_that_never_answers_is_a_mount_error(monkeypatch):
+    def hangs(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(mounts.subprocess, "run", hangs)
+    with pytest.raises(mounts.MountError, match="osascript gave no answer in 90 seconds"):
+        mounts._run(["osascript"], input="the script")
+
+
+def test_a_command_that_is_not_there_is_a_mount_error(monkeypatch):
+    def missing(command, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(mounts.subprocess, "run", missing)
+    with pytest.raises(mounts.MountError, match="could not run diskutil"):
+        mounts._run(["diskutil", "unmount", "/Volumes/media"])
+
+
+def test_on_a_mac_a_slow_finder_that_got_there_is_a_mount(macos, not_mounted, monkeypatch):
+    # osascript was stopped, but Finder carried on and the volume is up.
+    shell = Shell(
+        hang="osascript",
+        mount_listing="https://cloudmorrow.example/dav/media on /Volumes/media (webdav, nodev)\n",
+    )
+    monkeypatch.setattr(mounts, "_run", shell)
+    mounted = mounts.mount("media", URL, "bram", "the-token")
+    assert mounted.path == Path("/Volumes/media")
+    assert mounts.lookup("media") == mounted
+
+
+def test_on_a_mac_a_finder_that_never_answers_says_so_and_remembers_nothing(macos, not_mounted, monkeypatch):
+    monkeypatch.setattr(mounts, "_run", Shell(hang="osascript"))
+    with pytest.raises(mounts.MountError, match="Finder did not finish mounting media in 90 seconds"):
+        mounts.mount("media", URL, "bram", "the-token")
+    assert mounts.lookup("media") is None
 
 
 def test_unmount_on_a_mac_uses_diskutil(macos, monkeypatch):
